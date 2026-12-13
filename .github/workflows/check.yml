@@ -1,0 +1,52 @@
+name: check
+on: push
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [main, fix/4366-rules-update-hint]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: zuhairkhalid229/noir
+          ref: ${{ matrix.ref }}
+      - run: sudo apt-get update -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: 1.22.0
+      - run: git log -1 --format='%H %s'
+      - run: shards install
+      - name: Build noir
+        run: shards build --no-debug --link-flags="-Wl,--no-export-dynamic"
+      - name: Build the spec binary
+        run: |
+          mkdir -p bin
+          crystal build spec/suite.cr -o bin/noir_spec --no-debug --link-flags="-Wl,--no-export-dynamic"
+      - name: Run the rules update failure example
+        continue-on-error: ${{ matrix.ref == 'main' }}
+        run: |
+          ulimit -s 65536
+          ./bin/noir_spec -e "rules update failure" -v
+      - name: Show the real output of each mode
+        run: |
+          home=$(mktemp -d); mkdir -p "$home/passive_rules"; touch "$home/passive_rules/README"
+          for f in "" -v --verbose --debug; do
+            echo "== noir rules update $f"
+            NOIR_HOME="$home" ./bin/noir --no-color rules update $f; echo "exit=$?"
+          done
+          rm -rf "$home"
+      - name: Format check
+        if: matrix.ref != 'main'
+        run: crystal tool format --check
+      - name: Ameba
+        if: matrix.ref != 'main'
+        run: |
+          crystal build lib/ameba/bin/ameba.cr -o bin/ameba
+          ./bin/ameba
+      - name: Full suite
+        if: matrix.ref != 'main'
+        run: |
+          ulimit -s 65536
+          ./bin/noir_spec
